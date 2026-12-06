@@ -66,6 +66,8 @@ jobs:
             -clientopts -setvnclegacy -vnclegacy yes \
             -clientopts -setvncpw -vncpw "${PW}" \
             -restart -agent -menu 2>&1 | tail -20
+          # legacy VNC password auth = share the console screen with any VNC client, no account needed
+          sudo defaults write /Library/Preferences/com.apple.RemoteManagement VNCLegacyConnectionsEnabled -bool true 2>&1 || true
           sudo launchctl enable system/com.apple.screensharing 2>/dev/null || true
           sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist 2>/dev/null || true
           for i in $(seq 1 15); do
@@ -75,6 +77,22 @@ jobs:
             echo "waiting for 5900 ($i)"; sleep 3
           done
           sudo lsof -iTCP:5900 -sTCP:LISTEN -P -n || echo "NOT LISTENING"
+          sudo launchctl kickstart -k system/com.apple.screensharing 2>&1 | tail -2 || true
+          sleep 3
+          echo "--- offered RFB security types ---"
+          python3 - <<'PYEOF' 2>&1 | tee /private/tmp/rfbtypes.txt
+import socket
+try:
+    s = socket.create_connection(("127.0.0.1", 5900), timeout=5); s.settimeout(5)
+    banner = s.recv(12)
+    s.sendall(b"RFB 003.008\n")
+    n = s.recv(1)[0]
+    types = list(s.recv(n))
+    print("banner", banner.strip(), "types", types)
+except Exception as e:
+    print("rfb probe failed", type(e).__name__, e)
+PYEOF
+
           echo "--- displays ---"
           system_profiler SPDisplaysDataType 2>&1 | head -25
           echo "--- framebuffer devices ---"
@@ -191,6 +209,7 @@ jobs:
             "freeMilk proc: $(pgrep -fl FreeMilk | head -2 | tr '\n' ' ')" \
             "display: $(system_profiler SPDisplaysDataType 2>&1 | grep -iE 'resolution|display type|chipset|vram' | head -4 | tr '\n' ' ')" \
             "screencapture: $(ls -l /private/tmp/mac.png 2>&1 | awk '{print $5" bytes"}')" \
+            "rfb types: $(cat /private/tmp/rfbtypes.txt 2>&1 | tr '\n' ' ')" \
             "websockify: $(tail -3 /private/tmp/ws.log 2>&1 | tr '\n' ' ')" \
             "tunnel: $(grep -cE 'Registered tunnel connection' /private/tmp/cf.log 2>&1) registered")
           {
