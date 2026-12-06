@@ -151,6 +151,21 @@ jobs:
           echo "TAILSCALE_IP=${IP:-none}"
           [ -n "$IP" ] && { echo "::add-mask::${IP}"; echo "TAILSCALE_IP=${IP}" >> "$GITHUB_ENV"; echo "joined=yes" >> "$GITHUB_OUTPUT"; }
 
+      - name: 7b. Public VNC tunnel (bore, no account needed)
+        run: |
+          curl -fL --retry 3 -o /tmp/bore.tar.gz \
+            https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-aarch64-apple-darwin.tar.gz
+          tar xzf /tmp/bore.tar.gz -C /tmp
+          BORE=$(find /tmp -maxdepth 2 -name bore -type f | head -1)
+          chmod +x "$BORE"
+          nohup "$BORE" local 5900 --to bore.pub > /tmp/bore.log 2>&1 &
+          sleep 8
+          echo "--- bore log ---"
+          cat /tmp/bore.log
+          BORE_ADDR=$(grep -oE 'bore\.pub:[0-9]+' /tmp/bore.log | tail -1)
+          echo "BORE_ADDR=${BORE_ADDR:-none}"
+          echo "BORE_ADDR=${BORE_ADDR:-none}" >> "$GITHUB_ENV"
+
       - name: 8. Connection card (published to an issue so it is readable mid-run)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -161,6 +176,7 @@ jobs:
           | field | value |
           |---|---|
           | public ip | ${PUBLIC_IP:-unknown} |
+          | public tunnel | ${BORE_ADDR:-failed} (bore, no account) |
           | tailscale ip | ${TAILSCALE_IP:-not joined} |
           | vnc port | 5900 |
           | vnc user | ${VNC_USER} |
