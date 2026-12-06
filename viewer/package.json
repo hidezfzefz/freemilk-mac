@@ -1,0 +1,16 @@
+{
+  "name": "viewer",
+  "version": "1.0.0",
+  "description": "",
+  "main": "main.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "dependencies": {
+    "@novnc/novnc": "^1.7.0",
+    "electron": "^45.6.1",
+    "ws": "^8.23.1"
+  }
+}

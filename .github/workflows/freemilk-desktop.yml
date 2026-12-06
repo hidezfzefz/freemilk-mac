@@ -10,6 +10,11 @@ on:
         type: choice
         options: ['1', '2', '3', '4', '5']
 
+permissions:
+  contents: read
+  issues: write
+  actions: read
+
 env:
   VNC_USER: milk
   NPM_CONFIG_UPDATE_NOTIFIER: 'false'
@@ -146,18 +151,33 @@ jobs:
           echo "TAILSCALE_IP=${IP:-none}"
           [ -n "$IP" ] && { echo "::add-mask::${IP}"; echo "TAILSCALE_IP=${IP}" >> "$GITHUB_ENV"; echo "joined=yes" >> "$GITHUB_OUTPUT"; }
 
-      - name: 8. Connection card
+      - name: 8. Connection card (published to an issue so it is readable mid-run)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "==================================================="
-          echo " FREEMILK DESKTOP READY"
-          echo "==================================================="
-          echo " public ip : ${PUBLIC_IP:-unknown}"
-          echo " tailscale : ${TAILSCALE_IP:-not joined}"
-          echo " vnc port  : 5900"
-          echo " vnc user  : ${VNC_USER}"
-          echo " hours     : ${{ inputs.hours }}"
-          echo "==================================================="
-          echo "FREE!" >> /tmp/ready
+          BODY=$(cat <<EOF
+          ### FreeMilk desktop is up
+
+          | field | value |
+          |---|---|
+          | public ip | ${PUBLIC_IP:-unknown} |
+          | tailscale ip | ${TAILSCALE_IP:-not joined} |
+          | vnc port | 5900 |
+          | vnc user | ${VNC_USER} |
+          | session | ${{ inputs.hours }} h |
+          | runner | macos-26 arm64 |
+
+          FreeMilk installed at /Applications/FreeMilk.app
+          EOF
+          )
+          echo "$BODY"
+          NUM=$(gh issue list --repo "$GITHUB_REPOSITORY" --search "FreeMilk connection card in:title" \
+                 --json number --jq '.[0].number' 2>/dev/null || true)
+          if [ -n "$NUM" ]; then
+            gh issue comment "$NUM" --repo "$GITHUB_REPOSITORY" --body "$BODY"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "FreeMilk connection card" --body "$BODY"
+          fi
 
       - name: 9. Hold the session open
         run: |
