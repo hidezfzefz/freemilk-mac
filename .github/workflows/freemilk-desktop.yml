@@ -1,0 +1,171 @@
+name: FreeMilk on a real M1 Mac
+
+on:
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: 'How many hours to keep the desktop alive'
+        required: true
+        default: '3'
+        type: choice
+        options: ['1', '2', '3', '4', '5']
+
+env:
+  VNC_USER: milk
+  NPM_CONFIG_UPDATE_NOTIFIER: 'false'
+
+jobs:
+  desktop:
+    name: macOS 26 arm64 desktop
+    runs-on: macos-26
+    timeout-minutes: 350
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 1. Machine identity
+        run: |
+          echo "### HOST ###"
+          uname -m
+          sw_vers
+          sysctl -n machdep.cpu.brand_string || true
+          echo "RAM: $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
+          df -h / | tail -1
+          echo "CPUS: $(sysctl -n hw.ncpu)"
+
+      - name: 2. Admin user + GUI session
+        env:
+          PW: ${{ secrets.FREEMILK_VNC_PW }}
+        run: |
+          set -x
+          PW="${PW:-$(openssl rand -hex 8)}"
+          echo "::add-mask::${PW}"
+          if ! id "${VNC_USER}" >/dev/null 2>&1; then
+            sudo dscl . -create "/Users/${VNC_USER}"
+            sudo dscl . -create "/Users/${VNC_USER}" UserShell /bin/zsh
+            sudo dscl . -create "/Users/${VNC_USER}" RealName "FreeMilk"
+            sudo dscl . -create "/Users/${VNC_USER}" UniqueID 1001
+            sudo dscl . -create "/Users/${VNC_USER}" PrimaryGroupID 80
+            sudo dscl . -create "/Users/${VNC_USER}" NFSHomeDirectory "/Users/${VNC_USER}"
+            sudo dscl . -passwd "/Users/${VNC_USER}" "${PW}"
+            sudo dseditgroup -o edit -a "${VNC_USER}" -t user admin
+            sudo createhomedir -c -u "${VNC_USER}" >/dev/null 2>&1 || true
+          else
+            sudo dscl . -passwd "/Users/${VNC_USER}" "${PW}"
+          fi
+          echo "PW=${PW}" >> "$GITHUB_ENV"
+          whoami; id; who | head
+
+      - name: 3. Enable Screen Sharing (VNC)
+        run: |
+          KICK="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
+          echo "kickstart present: $([ -x "$KICK" ] && echo yes || echo no)"
+          # legacy VNC password auth is what standard VNC clients speak
+          sudo "$KICK" -activate -configure -access -on -allowAccessFor -allUsers \
+            -privs -all \
+            -clientopts -setvnclegacy -vnclegacy yes \
+            -clientopts -setvncpw -vncpw "${PW}" \
+            -restart -agent -menu 2>&1 | tail -20
+          sudo launchctl enable system/com.apple.screensharing 2>/dev/null || true
+          sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist 2>/dev/null || true
+          for i in $(seq 1 15); do
+            if sudo lsof -iTCP:5900 -sTCP:LISTEN -P -n >/dev/null 2>&1; then
+              echo "VNC LISTENING on 5900"; break
+            fi
+            echo "waiting for 5900 ($i)"; sleep 3
+          done
+          sudo lsof -iTCP:5900 -sTCP:LISTEN -P -n || echo "NOT LISTENING"
+          echo "--- all listeners ---"
+          sudo lsof -iTCP -sTCP:LISTEN -P -n | head -25 || true
+          echo "--- screen sharing state ---"
+          sudo launchctl list 2>/dev/null | grep -i -E 'screensharing|ard' || true
+          sudo defaults read /var/db/launchd.db/com.apple.launchd/overrides.plist 2>/dev/null | grep -A2 screensharing || true
+
+      - name: 4. Keep the Mac awake
+        run: |
+          sudo pmset -a sleep 0 displaysleep 0 disksleep 0 womp 0 2>&1 | tail -3 || true
+          nohup caffeinate -dimsu >/dev/null 2>&1 &
+          echo "caffeinate started: $(pgrep -x caffeinate | tr '\n' ' ')"
+
+      - name: 5. Install FreeMilk from the official DMG
+        run: |
+          set -x
+          curl -fL --retry 3 -o /tmp/FreeMilk.dmg "https://www.freemilk.ai/download/mac"
+          ls -l /tmp/FreeMilk.dmg
+          file /tmp/FreeMilk.dmg
+          MNT=$(hdiutil attach -nobrowse -readonly /tmp/FreeMilk.dmg | tail -1 | awk -F'\t' '{print $NF}')
+          echo "MOUNTED AT: ${MNT}"
+          ls -la "${MNT}"
+          rm -rf /Applications/FreeMilk.app
+          cp -R "${MNT}/FreeMilk.app" /Applications/
+          hdiutil detach "${MNT}" || true
+          sudo xattr -dr com.apple.quarantine /Applications/FreeMilk.app || true
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' /Applications/FreeMilk.app/Contents/Info.plist || true
+          codesign -dv /Applications/FreeMilk.app 2>&1 | head -6 || true
+          echo "--- launch it in the GUI session of $VNC_USER ---"
+          sudo launchctl asuser "$(id -u "${VNC_USER}")" sudo -u "${VNC_USER}" open -a /Applications/FreeMilk.app 2>&1 || \
+            open -a /Applications/FreeMilk.app 2>&1 || true
+          sleep 10
+          echo "--- processes ---"
+          pgrep -fl FreeMilk | head -5 || echo "FreeMilk not running (may need a click)"
+          echo "--- GUI apps visible to user session ---"
+          sudo launchctl asuser "$(id -u "${VNC_USER}")" sudo -u "${VNC_USER}" osascript -e 'tell application "System Events" to get name of every process whose background only is false' 2>&1 || true
+
+      - name: 6. Network + reachability
+        run: |
+          PUB=$(curl -s --max-time 10 https://api.ipify.org || curl -s --max-time 10 https://ifconfig.me)
+          echo "PUBLIC_IP=${PUB}"
+          echo "::add-mask::${PUB}"
+          echo "PUBLIC_IP=${PUB}" >> "$GITHUB_ENV"
+          echo "runner local IPs:"; ifconfig | grep 'inet ' | awk '{print $2}' | head
+          echo "--- tailnet present? ---"
+          command -v tailscale || echo "no tailscale installed"
+
+      - name: 7. Optional Tailscale join
+        id: ts
+        env:
+          TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+        run: |
+          if [ -z "${TS_AUTHKEY}" ]; then
+            echo "no TAILSCALE_AUTHKEY secret -> staying on public IP"
+            echo "joined=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          brew install tailscale >/dev/null 2>&1 || true
+          sudo mkdir -p /var/lib/tailscale /var/run/tailscale
+          sudo "$(command -v tailscaled || echo /opt/homebrew/opt/tailscale/bin/tailscaled)" \
+            --state=/var/lib/tailscale/tailscaled.state \
+            --socket=/var/run/tailscale/tailscaled.sock >/tmp/tailscaled.log 2>&1 &
+          sleep 4
+          sudo tailscale up --authkey="${TS_AUTHKEY}" --hostname="freemilk-m1" --accept-routes=false 2>&1 | tail -5
+          for i in $(seq 1 15); do
+            IP=$(tailscale ip -4 2>/dev/null || true)
+            [ -n "$IP" ] && break
+            sleep 4
+          done
+          echo "TAILSCALE_IP=${IP:-none}"
+          [ -n "$IP" ] && { echo "::add-mask::${IP}"; echo "TAILSCALE_IP=${IP}" >> "$GITHUB_ENV"; echo "joined=yes" >> "$GITHUB_OUTPUT"; }
+
+      - name: 8. Connection card
+        run: |
+          echo "==================================================="
+          echo " FREEMILK DESKTOP READY"
+          echo "==================================================="
+          echo " public ip : ${PUBLIC_IP:-unknown}"
+          echo " tailscale : ${TAILSCALE_IP:-not joined}"
+          echo " vnc port  : 5900"
+          echo " vnc user  : ${VNC_USER}"
+          echo " hours     : ${{ inputs.hours }}"
+          echo "==================================================="
+          echo "FREE!" >> /tmp/ready
+
+      - name: 9. Hold the session open
+        run: |
+          MINS=$(( ${{ inputs.hours }} * 60 ))
+          echo "holding desktop for ${MINS} minutes"
+          for i in $(seq 1 "$MINS"); do
+            if [ $((i % 10)) -eq 0 ]; then
+              echo "[$i/$MINS min] alive; vnc=$(sudo lsof -iTCP:5900 -sTCP:LISTEN -P -n >/dev/null 2>&1 && echo up || echo down) freemilk=$(pgrep -x FreeMilk >/dev/null && echo running || echo idle)"
+            fi
+            sleep 60
+          done
