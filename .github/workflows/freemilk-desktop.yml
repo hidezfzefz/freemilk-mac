@@ -46,7 +46,9 @@ jobs:
           PW="${PW:-$(openssl rand -hex 8)}"
           echo "::add-mask::${PW}"
           # 'runner' owns the console GUI session, so it is the account VNC must authenticate as
-          sudo dscl . -passwd "/Users/${VNC_USER}" "${PW}"
+          # dscl cannot reset the password of the account the job runs as; sysadminctl can
+          sudo sysadminctl -resetPasswordFor "${VNC_USER}" -newPassword "${PW}" 2>&1 | tail -3 || \
+            sudo dscl . -passwd "/Users/${VNC_USER}" "${PW}" 2>&1 | tail -3 || true
           echo "PW=${PW}" >> "$GITHUB_ENV"
           whoami
           who            # <-- proves the console session exists
@@ -71,6 +73,12 @@ jobs:
             echo "waiting for 5900 ($i)"; sleep 3
           done
           sudo lsof -iTCP:5900 -sTCP:LISTEN -P -n || echo "NOT LISTENING"
+          echo "--- displays ---"
+          system_profiler SPDisplaysDataType 2>&1 | head -25
+          echo "--- framebuffer devices ---"
+          ioreg -l 2>/dev/null | grep -ciE "IODisplayConnect|AppleCLCD|virtual display" || true
+          echo "--- capture test ---"
+          screencapture -x /private/tmp/mac.png 2>&1; ls -l /private/tmp/mac.png 2>&1
           echo "--- all listeners ---"
           sudo lsof -iTCP -sTCP:LISTEN -P -n | head -25 || true
           echo "--- screen sharing state ---"
