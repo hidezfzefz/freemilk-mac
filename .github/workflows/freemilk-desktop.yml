@@ -151,26 +151,31 @@ jobs:
           echo "TAILSCALE_IP=${IP:-none}"
           [ -n "$IP" ] && { echo "::add-mask::${IP}"; echo "TAILSCALE_IP=${IP}" >> "$GITHUB_ENV"; echo "joined=yes" >> "$GITHUB_OUTPUT"; }
 
-      - name: 7b. Public VNC tunnel (bore, no account needed)
+      - name: 7b. Public https tunnel (cloudflared quick tunnel, no account)
         continue-on-error: true
         run: |
           set +e
-          mkdir -p /private/tmp/bore
-          curl -fL --retry 3 -o /private/tmp/bore.tar.gz \
-            https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-aarch64-apple-darwin.tar.gz
-          tar xzf /private/tmp/bore.tar.gz -C /private/tmp/bore
-          ls -la /private/tmp/bore
-          BORE=$(find /private/tmp/bore -name bore -type f | head -1)
-          echo "BORE=$BORE"
-          chmod +x "$BORE"
-          nohup "$BORE" local 5900 --to bore.pub > /private/tmp/bore.log 2>&1 &
-          sleep 8
-          echo "--- bore log ---"
-          cat /private/tmp/bore.log
-          BORE_ADDR=$(grep -oE 'bore\.pub:[0-9]+' /private/tmp/bore.log | tail -1)
-          echo "BORE_ADDR=${BORE_ADDR:-none}"
-          echo "BORE_ADDR=${BORE_ADDR:-none}" >> "$GITHUB_ENV"
-          echo "BORE_ADDR=${BORE_ADDR:-none}" >> /private/tmp/bore.addr
+          # websockify: websocket -> the Mac's VNC server on 5900
+          python3 -m pip install --user --quiet websockify 2>&1 | tail -2
+          WS="$(python3 -c 'import site,os;print(os.path.join(site.USER_BASE,"bin","websockify"))')"
+          echo "websockify at $WS"; ls -l "$WS" 2>&1
+          nohup "$WS" --listen-host 127.0.0.1 127.0.0.1:6080 127.0.0.1:5900 > /private/tmp/ws.log 2>&1 &
+          sleep 4
+          echo "--- websockify ---"; tail -5 /private/tmp/ws.log
+          # cloudflared: public https endpoint over 443
+          mkdir -p /private/tmp/cf
+          curl -fL --retry 3 -o /private/tmp/cf.tgz \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz
+          tar xzf /private/tmp/cf.tgz -C /private/tmp/cf
+          chmod +x /private/tmp/cf/cloudflared
+          /private/tmp/cf/cloudflared --version
+          nohup /private/tmp/cf/cloudflared tunnel --url http://127.0.0.1:6080 \
+            --protocol http2 --no-autoupdate > /private/tmp/cf.log 2>&1 &
+          sleep 18
+          echo "--- cloudflared ---"; tail -25 /private/tmp/cf.log
+          URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /private/tmp/cf.log | tail -1)
+          echo "TUNNEL_URL=${URL:-none}"
+          echo "TUNNEL_URL=${URL:-none}" >> "$GITHUB_ENV"
 
       - name: 8. Connection card (published to an issue so it is readable mid-run)
         env:
@@ -182,7 +187,7 @@ jobs:
           | field | value |
           |---|---|
           | public ip | ${PUBLIC_IP:-unknown} |
-          | public tunnel | ${BORE_ADDR:-failed} (bore, no account) |
+          | https tunnel | ${TUNNEL_URL:-failed} |
           | tailscale ip | ${TAILSCALE_IP:-not joined} |
           | vnc port | 5900 |
           | vnc user | ${VNC_USER} |
