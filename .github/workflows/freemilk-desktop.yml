@@ -107,6 +107,11 @@ jobs:
           nohup caffeinate -u -t 21600 >/dev/null 2>&1 &   # declare user activity: keeps the session active
           echo "caffeinate started: $(pgrep -x caffeinate | tr '\n' ' ')"
           pmset -g | head -6 || true
+          sleep 8
+          echo "--- capture after waking the display ---"
+          screencapture -x /private/tmp/mac2.png 2>&1
+          sips -s format bmp /private/tmp/mac2.png --out /private/tmp/mac2.bmp >/dev/null 2>&1
+          python3 scripts/bmpstats.py /private/tmp/mac2.bmp 2>&1 | tee /private/tmp/screencap2.txt
 
       - name: 5. Install FreeMilk from the official DMG
         run: |
@@ -206,7 +211,8 @@ jobs:
             "freeMilk proc: $(pgrep -fl FreeMilk | head -2 | tr '\n' ' ')" \
             "display: $(system_profiler SPDisplaysDataType 2>&1 | grep -iE 'resolution|display type|chipset|vram' | head -4 | tr '\n' ' ')" \
             "screencapture: $(ls -l /private/tmp/mac.png 2>&1 | awk '{print $5" bytes"}')" \
-            "console pixels: $(cat /private/tmp/screencap.txt 2>&1 | tr '\n' ' ')" \
+            "console pixels before wake: $(cat /private/tmp/screencap.txt 2>&1 | tr '\n' ' ')" \
+            "console pixels after wake: $(cat /private/tmp/screencap2.txt 2>&1 | tr '\n' ' ')" \
             "rfb types: $(cat /private/tmp/rfbtypes.txt 2>&1 | tr '\n' ' ')" \
             "websockify: $(tail -3 /private/tmp/ws.log 2>&1 | tr '\n' ' ')" \
             "tunnel: $(grep -cE 'Registered tunnel connection' /private/tmp/cf.log 2>&1) registered")
