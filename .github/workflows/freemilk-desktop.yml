@@ -16,7 +16,7 @@ permissions:
   actions: read
 
 env:
-  VNC_USER: milk
+  VNC_USER: runner
   NPM_CONFIG_UPDATE_NOTIFIER: 'false'
 
 jobs:
@@ -38,28 +38,19 @@ jobs:
           df -h / | tail -1
           echo "CPUS: $(sysctl -n hw.ncpu)"
 
-      - name: 2. Admin user + GUI session
+      - name: 2. VNC password on the console user
         env:
           PW: ${{ secrets.FREEMILK_VNC_PW }}
         run: |
           set -x
           PW="${PW:-$(openssl rand -hex 8)}"
           echo "::add-mask::${PW}"
-          if ! id "${VNC_USER}" >/dev/null 2>&1; then
-            sudo dscl . -create "/Users/${VNC_USER}"
-            sudo dscl . -create "/Users/${VNC_USER}" UserShell /bin/zsh
-            sudo dscl . -create "/Users/${VNC_USER}" RealName "FreeMilk"
-            sudo dscl . -create "/Users/${VNC_USER}" UniqueID 1001
-            sudo dscl . -create "/Users/${VNC_USER}" PrimaryGroupID 80
-            sudo dscl . -create "/Users/${VNC_USER}" NFSHomeDirectory "/Users/${VNC_USER}"
-            sudo dscl . -passwd "/Users/${VNC_USER}" "${PW}"
-            sudo dseditgroup -o edit -a "${VNC_USER}" -t user admin
-            sudo createhomedir -c -u "${VNC_USER}" >/dev/null 2>&1 || true
-          else
-            sudo dscl . -passwd "/Users/${VNC_USER}" "${PW}"
-          fi
+          # 'runner' owns the console GUI session, so it is the account VNC must authenticate as
+          sudo dscl . -passwd "/Users/${VNC_USER}" "${PW}"
           echo "PW=${PW}" >> "$GITHUB_ENV"
-          whoami; id; who | head
+          whoami
+          who            # <-- proves the console session exists
+          id -u "${VNC_USER}"
 
       - name: 3. Enable Screen Sharing (VNC)
         run: |
@@ -107,24 +98,13 @@ jobs:
           sudo xattr -dr com.apple.quarantine /Applications/FreeMilk.app || true
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' /Applications/FreeMilk.app/Contents/Info.plist || true
           codesign -dv /Applications/FreeMilk.app 2>&1 | head -6 || true
-          echo "--- launch it in the GUI session of ${VNC_USER} ---"
-          GUI() { sudo launchctl asuser "$(id -u "${VNC_USER}")" sudo -u "${VNC_USER}" "$@"; }
-          GUI open -a /Applications/FreeMilk.app 2>&1 || open -a /Applications/FreeMilk.app 2>&1 || true
-          sleep 12
-          GUI osascript -e 'tell application "FreeMilk" to activate' 2>&1 || true
-          {
-            echo "apps with windows:"
-            GUI osascript -e 'tell application "System Events" to get name of every process whose background only is false' 2>&1 || true
-            echo ""
-            echo "FreeMilk windows:"
-            GUI osascript -e 'tell application "System Events" to tell process "FreeMilk" to get name of every window' 2>&1 || true
-            echo ""
-            echo "FreeMilk process:"
-            pgrep -fl FreeMilk | head -3 || echo "none"
-            echo ""
-            echo "display:"
-            GUI osascript -e 'tell application "Finder" to get bounds of window of desktop' 2>&1 || true
-          } | tee /private/tmp/gui.txt
+          echo "--- launch FreeMilk in the console session ---"
+          open -a /Applications/FreeMilk.app 2>&1 || true
+          sleep 10
+          pgrep -fl FreeMilk | head -3 || echo "not running yet"
+          lsappinfo info -only name "$(lsappinfo find bundleid=ai.milq.mobile | head -1)" 2>&1 | head -3 || true
+          echo "--- frontmost app ---"
+          lsappinfo front 2>&1 | head -2 || true
 
       - name: 6. Network + reachability
         run: |

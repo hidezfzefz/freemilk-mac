@@ -121,14 +121,16 @@ app.whenReady().then(async () => {
   });
   await win.loadURL(`http://127.0.0.1:${port}/?port=${port}`);
 
-  if (EVAL) {
-    win.webContents.once('did-finish-load', async () => {
+  if (EVAL || SHOT) {
+    {
       await new Promise((r) => setTimeout(r, 6000));
-      try {
-        const res = await win.webContents.executeJavaScript(EVAL);
-        console.log('[eval]', JSON.stringify(res));
-      } catch (e) {
-        console.log('[eval error]', e.message);
+      if (EVAL) {
+        try {
+          const res = await win.webContents.executeJavaScript(EVAL);
+          console.log('[eval]', JSON.stringify(res));
+        } catch (e) {
+          console.log('[eval error]', e.message);
+        }
       }
       await new Promise((r) => setTimeout(r, SHOT_DELAY * 1000));
       if (SHOT) {
@@ -136,7 +138,7 @@ app.whenReady().then(async () => {
         fs2.writeFileSync(SHOT, img.toPNG());
         console.log('[shot]', SHOT, fs2.statSync(SHOT).size, 'bytes', JSON.stringify(imageStats(img)));
       }
-    });
+    }
   }
 });
 
