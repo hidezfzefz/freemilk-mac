@@ -88,6 +88,10 @@ jobs:
           ioreg -l 2>/dev/null | grep -ciE "IODisplayConnect|AppleCLCD|virtual display" || true
           echo "--- capture test ---"
           screencapture -x /private/tmp/mac.png 2>&1; ls -l /private/tmp/mac.png 2>&1
+          sips -s format bmp /private/tmp/mac.png --out /private/tmp/mac.bmp >/dev/null 2>&1
+          python3 scripts/bmpstats.py /private/tmp/mac.bmp 2>&1 | tee /private/tmp/screencap.txt
+          echo "--- display wrangler state ---"
+          ioreg -n IODisplayWrangler -r -d 1 2>/dev/null | grep -iE "CurrentPowerState|IOPowerManagement" | head -3 || echo "no IODisplayWrangler"
           echo "--- all listeners ---"
           sudo lsof -iTCP -sTCP:LISTEN -P -n | head -25 || true
           echo "--- screen sharing state ---"
@@ -97,8 +101,12 @@ jobs:
       - name: 4. Keep the Mac awake
         run: |
           sudo pmset -a sleep 0 displaysleep 0 disksleep 0 womp 0 2>&1 | tail -3 || true
+          sudo defaults write /Library/Preferences/com.apple.screensaver askForPassword -int 0 2>&1 || true
+          sudo defaults write /Library/Preferences/com.apple.screensaver idleTime -int 0 2>&1 || true
           nohup caffeinate -dimsu >/dev/null 2>&1 &
+          nohup caffeinate -u -t 21600 >/dev/null 2>&1 &   # declare user activity: keeps the session active
           echo "caffeinate started: $(pgrep -x caffeinate | tr '\n' ' ')"
+          pmset -g | head -6 || true
 
       - name: 5. Install FreeMilk from the official DMG
         run: |
@@ -198,6 +206,7 @@ jobs:
             "freeMilk proc: $(pgrep -fl FreeMilk | head -2 | tr '\n' ' ')" \
             "display: $(system_profiler SPDisplaysDataType 2>&1 | grep -iE 'resolution|display type|chipset|vram' | head -4 | tr '\n' ' ')" \
             "screencapture: $(ls -l /private/tmp/mac.png 2>&1 | awk '{print $5" bytes"}')" \
+            "console pixels: $(cat /private/tmp/screencap.txt 2>&1 | tr '\n' ' ')" \
             "rfb types: $(cat /private/tmp/rfbtypes.txt 2>&1 | tr '\n' ' ')" \
             "websockify: $(tail -3 /private/tmp/ws.log 2>&1 | tr '\n' ' ')" \
             "tunnel: $(grep -cE 'Registered tunnel connection' /private/tmp/cf.log 2>&1) registered")
