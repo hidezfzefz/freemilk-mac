@@ -49,6 +49,8 @@ jobs:
           # dscl cannot reset the password of the account the job runs as; sysadminctl can
           sudo sysadminctl -resetPasswordFor "${VNC_USER}" -newPassword "${PW}" 2>&1 | tail -3 || \
             sudo dscl . -passwd "/Users/${VNC_USER}" "${PW}" 2>&1 | tail -3 || true
+          sudo sysadminctl -resetPasswordFor "${VNC_USER}" -newPassword "${PW}" 2>&1 | tail -3 > /private/tmp/pwreset.txt || true
+          echo "authauthority: $(sudo dscl . -read /Users/${VNC_USER} AuthenticationAuthority 2>&1 | tr '\n' ' ')" >> /private/tmp/pwreset.txt
           echo "PW=${PW}" >> "$GITHUB_ENV"
           whoami
           who            # <-- proves the console session exists
@@ -183,35 +185,30 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          BODY=$(cat <<EOF
-          ### FreeMilk desktop is up
-
-          | field | value |
-          |---|---|
-          | public ip | ${PUBLIC_IP:-unknown} |
-          | https tunnel | ${TUNNEL_URL:-failed} |
-          | tailscale ip | ${TAILSCALE_IP:-not joined} |
-          | vnc port | 5900 |
-          | vnc user | ${VNC_USER} |
-          | session | ${{ inputs.hours }} h |
-          | runner | macos-26 arm64 |
-
-          FreeMilk installed at /Applications/FreeMilk.app
-
-          <details><summary>tunnel diagnostics</summary>
-
-          ```
-          FreeMilk GUI state:
-          $(cat /private/tmp/gui.txt 2>&1)
-
-          websockify:
-          $(tail -6 /private/tmp/ws.log 2>&1)
-          $(tail -6 /private/tmp/cf.log 2>&1)
-          ```
-          </details>
-          EOF
-          )
-          echo "$BODY"
+          FACTS=$(printf '%s\n' \
+            "pw reset: $(cat /private/tmp/pwreset.txt 2>&1 | tr '\n' ' ')" \
+            "console: $(who | tr '\n' ' ')" \
+            "freeMilk proc: $(pgrep -fl FreeMilk | head -2 | tr '\n' ' ')" \
+            "display: $(system_profiler SPDisplaysDataType 2>&1 | grep -iE 'resolution|display type|chipset|vram' | head -4 | tr '\n' ' ')" \
+            "screencapture: $(ls -l /private/tmp/mac.png 2>&1 | awk '{print $5" bytes"}')" \
+            "websockify: $(tail -3 /private/tmp/ws.log 2>&1 | tr '\n' ' ')" \
+            "tunnel: $(grep -cE 'Registered tunnel connection' /private/tmp/cf.log 2>&1) registered")
+          {
+            echo "### FreeMilk desktop is up"
+            echo ""
+            echo "| field | value |"
+            echo "|---|---|"
+            echo "| https tunnel | ${TUNNEL_URL:-failed} |"
+            echo "| public ip | ${PUBLIC_IP:-unknown} |"
+            echo "| vnc | port 5900, user ${VNC_USER} |"
+            echo "| session | ${{ inputs.hours }} h |"
+            echo ""
+            echo "**Facts**"
+            echo ""
+            echo "$FACTS"
+          } > /private/tmp/card.md
+          cat /private/tmp/card.md
+          BODY=$(cat /private/tmp/card.md)
           NUM=$(gh issue list --repo "$GITHUB_REPOSITORY" --search "FreeMilk connection card in:title" \
                  --json number --jq '.[0].number' 2>/dev/null || true)
           if [ -n "$NUM" ]; then
