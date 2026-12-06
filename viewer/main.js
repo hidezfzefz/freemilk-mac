@@ -15,6 +15,8 @@ function arg(name, def) {
 const HOST = arg('host', '');
 const PORT = parseInt(arg('port', '5900'), 10);
 const PASSWORD = arg('password', '');
+// when set, skip the local TCP bridge and talk to a public wss:// websockify directly
+const WSS = arg('wss', '');
 const NOVNC_DIR = path.join(__dirname, 'node_modules', '@novnc', 'novnc');
 
 const MIME = {
@@ -68,10 +70,11 @@ app.disableHardwareAcceleration && null;
 app.whenReady().then(async () => {
   const server = await createServer();
   const port = server.address().port;
-  console.log(`[viewer] http://127.0.0.1:${port}/  -> ${HOST}:${PORT}`);
+  const target = WSS || `${HOST}:${PORT}`;
+  console.log(`[viewer] http://127.0.0.1:${port}/  -> ${target}`);
 
   const win = new BrowserWindow({
-    width: 1440, height: 960, title: `FreeMilk — ${HOST}`,
+    width: 1440, height: 960, title: `FreeMilk — ${target}`,
     backgroundColor: '#111',
     webPreferences: { nodeIntegration: false, contextIsolation: true },
   });
@@ -79,7 +82,7 @@ app.whenReady().then(async () => {
   // hand the page its connection details without putting the password in the URL bar
   win.webContents.on('did-finish-load', () => {
     win.webContents.executeJavaScript(
-      `window.VNC = ${JSON.stringify({ port, password: PASSWORD })}`
+      `window.VNC = ${JSON.stringify({ port, password: PASSWORD, url: WSS || null })}`
     );
   });
   await win.loadURL(`http://127.0.0.1:${port}/?port=${port}`);

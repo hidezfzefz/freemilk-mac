@@ -155,13 +155,15 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          # websockify: websocket -> the Mac's VNC server on 5900
-          python3 -m pip install --user --quiet websockify 2>&1 | tail -2
-          WS="$(python3 -c 'import site,os;print(os.path.join(site.USER_BASE,"bin","websockify"))')"
-          echo "websockify at $WS"; ls -l "$WS" 2>&1
-          nohup "$WS" --listen-host 127.0.0.1 127.0.0.1:6080 127.0.0.1:5900 > /private/tmp/ws.log 2>&1 &
-          sleep 4
-          echo "--- websockify ---"; tail -5 /private/tmp/ws.log
+          # websockify: websocket -> the Mac's VNC server on 5900 (venv: runner python is externally managed)
+          python3 -m venv /private/tmp/wsenv 2>&1 | tail -3
+          /private/tmp/wsenv/bin/pip install --quiet websockify 2>&1 | tail -3
+          /private/tmp/wsenv/bin/websockify --help >/dev/null 2>&1 && echo "websockify installed"
+          nohup /private/tmp/wsenv/bin/websockify 127.0.0.1:6080 127.0.0.1:5900 > /private/tmp/ws.log 2>&1 &
+          sleep 5
+          echo "--- websockify ---"; tail -8 /private/tmp/ws.log
+          echo "--- local origin check ---"
+          curl -s -o /dev/null -w "http://127.0.0.1:6080/ -> %{http_code}\n" --max-time 8 http://127.0.0.1:6080/ || echo "origin not answering"
           # cloudflared: public https endpoint over 443
           mkdir -p /private/tmp/cf
           curl -fL --retry 3 -o /private/tmp/cf.tgz \
@@ -176,6 +178,8 @@ jobs:
           URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /private/tmp/cf.log | tail -1)
           echo "TUNNEL_URL=${URL:-none}"
           echo "TUNNEL_URL=${URL:-none}" >> "$GITHUB_ENV"
+          echo "--- public check from the Mac ---"
+          curl -s -o /dev/null -w "public -> %{http_code}\n" --max-time 15 "${URL}/" || true
 
       - name: 8. Connection card (published to an issue so it is readable mid-run)
         env:
@@ -195,6 +199,14 @@ jobs:
           | runner | macos-26 arm64 |
 
           FreeMilk installed at /Applications/FreeMilk.app
+
+          <details><summary>tunnel diagnostics</summary>
+
+          ```
+          $(tail -6 /private/tmp/ws.log 2>&1)
+          $(tail -6 /private/tmp/cf.log 2>&1)
+          ```
+          </details>
           EOF
           )
           echo "$BODY"

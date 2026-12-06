@@ -24,7 +24,7 @@
     const wsPort = q.get('port') || window.VNC?.port;
 
     function connect() {
-      const url = `ws://127.0.0.1:${wsPort}/websockify`;
+      const url = window.VNC?.url || `ws://127.0.0.1:${wsPort}/websockify`;
       const rfb = new RFB(document.getElementById('screen'), url, {
         wsProtocols: ['binary'],
         credentials: window.VNC?.password ? { password: window.VNC.password } : undefined,
