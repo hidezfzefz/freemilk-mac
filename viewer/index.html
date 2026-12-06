@@ -25,6 +25,10 @@
       throw e;
     });
 
+    // macOS offers ARD auth (30) first, which needs a user account we cannot log into on CI.
+    // Classic VNC auth (2) is password-only and attaches to the console screen, so prefer it.
+    RFB.prototype._isSupportedSecurityType = function (type) { return type === 2 || type === 1; };
+
     const hud = document.getElementById('hud');
     const q = new URLSearchParams(location.search);
     const wsPort = q.get('port') || window.VNC?.port;
