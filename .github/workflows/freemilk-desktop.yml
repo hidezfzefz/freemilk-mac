@@ -107,14 +107,24 @@ jobs:
           sudo xattr -dr com.apple.quarantine /Applications/FreeMilk.app || true
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' /Applications/FreeMilk.app/Contents/Info.plist || true
           codesign -dv /Applications/FreeMilk.app 2>&1 | head -6 || true
-          echo "--- launch it in the GUI session of $VNC_USER ---"
-          sudo launchctl asuser "$(id -u "${VNC_USER}")" sudo -u "${VNC_USER}" open -a /Applications/FreeMilk.app 2>&1 || \
-            open -a /Applications/FreeMilk.app 2>&1 || true
-          sleep 10
-          echo "--- processes ---"
-          pgrep -fl FreeMilk | head -5 || echo "FreeMilk not running (may need a click)"
-          echo "--- GUI apps visible to user session ---"
-          sudo launchctl asuser "$(id -u "${VNC_USER}")" sudo -u "${VNC_USER}" osascript -e 'tell application "System Events" to get name of every process whose background only is false' 2>&1 || true
+          echo "--- launch it in the GUI session of ${VNC_USER} ---"
+          GUI() { sudo launchctl asuser "$(id -u "${VNC_USER}")" sudo -u "${VNC_USER}" "$@"; }
+          GUI open -a /Applications/FreeMilk.app 2>&1 || open -a /Applications/FreeMilk.app 2>&1 || true
+          sleep 12
+          GUI osascript -e 'tell application "FreeMilk" to activate' 2>&1 || true
+          {
+            echo "apps with windows:"
+            GUI osascript -e 'tell application "System Events" to get name of every process whose background only is false' 2>&1 || true
+            echo ""
+            echo "FreeMilk windows:"
+            GUI osascript -e 'tell application "System Events" to tell process "FreeMilk" to get name of every window' 2>&1 || true
+            echo ""
+            echo "FreeMilk process:"
+            pgrep -fl FreeMilk | head -3 || echo "none"
+            echo ""
+            echo "display:"
+            GUI osascript -e 'tell application "Finder" to get bounds of window of desktop' 2>&1 || true
+          } | tee /private/tmp/gui.txt
 
       - name: 6. Network + reachability
         run: |
@@ -203,6 +213,10 @@ jobs:
           <details><summary>tunnel diagnostics</summary>
 
           ```
+          FreeMilk GUI state:
+          $(cat /private/tmp/gui.txt 2>&1)
+
+          websockify:
           $(tail -6 /private/tmp/ws.log 2>&1)
           $(tail -6 /private/tmp/cf.log 2>&1)
           ```

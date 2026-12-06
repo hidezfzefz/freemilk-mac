@@ -17,7 +17,13 @@
   <div id="screen"></div>
   <div id="hud">connecting…</div>
   <script type="module">
-    import RFB from '/core/rfb.js';
+    console.log('viewer page booting');
+    window.onerror = (m, s, l) => console.log('PAGE ERROR: ' + m + ' @' + s + ':' + l);
+    window.addEventListener('unhandledrejection', (e) => console.log('PAGE REJECTION: ' + (e.reason && e.reason.message)));
+    const { default: RFB } = await import('/core/rfb.js').catch((e) => {
+      console.log('IMPORT FAILED: ' + e.message);
+      throw e;
+    });
 
     const hud = document.getElementById('hud');
     const q = new URLSearchParams(location.search);
@@ -27,21 +33,33 @@
       const url = window.VNC?.url || `ws://127.0.0.1:${wsPort}/websockify`;
       const rfb = new RFB(document.getElementById('screen'), url, {
         wsProtocols: ['binary'],
-        credentials: window.VNC?.password ? { password: window.VNC.password } : undefined,
+        // macOS 26 offers ARD auth (type 30), which needs a username as well as the password
+        credentials: window.VNC?.password
+          ? { username: window.VNC.username || undefined, password: window.VNC.password }
+          : undefined,
       });
       rfb.scaleViewport = true;
       rfb.clipViewport = false;
       rfb.resizeSession = true;
       rfb.viewOnly = false;
+      console.log('RFB CREATED -> ' + url);
       rfb.background = '#111';
 
-      rfb.addEventListener('connect', () => { hud.textContent = 'connected · ctrl+alt+shift+L = fullscreen'; });
+      rfb.addEventListener('connect', () => { console.log('RFB CONNECTED ' + rfb._fbWidth + 'x' + rfb._fbHeight); hud.textContent = 'connected · ctrl+alt+shift+L = fullscreen'; });
       rfb.addEventListener('disconnect', (e) => {
+        console.log('RFB DISCONNECT: ' + (e.detail?.clean ? 'closed' : e.detail?.reason || 'error'));
         hud.textContent = 'disconnected: ' + (e.detail?.clean ? 'closed' : e.detail?.reason || 'error') + ' — retrying';
         setTimeout(connect, 2000);
       });
-      rfb.addEventListener('securityfailure', (e) =>
-        hud.textContent = 'auth failed: ' + (e.detail?.reason || 'wrong password'));
+      rfb.addEventListener('securityfailure', (e) => {
+        console.log('RFB AUTH FAILED: ' + (e.detail?.reason || 'wrong password'));
+        hud.textContent = 'auth failed: ' + (e.detail?.reason || 'wrong password');
+      });
+
+      console.log('window.VNC = ' + JSON.stringify({ port: window.VNC?.port, user: window.VNC?.username, hasPassword: !!window.VNC?.password, url: window.VNC?.url }));
+      rfb.addEventListener('credentialsrequired', () => console.log('CREDS REQUIRED scheme=' + rfb._rfbAuthScheme));
+      rfb.addEventListener('desktopname', (e) => console.log('DESKTOP: ' + e.detail?.name));
+      setInterval(() => console.log('STATE: ' + rfb._rfbConnectionState), 3000);
 
       window.rfb = rfb;
       document.addEventListener('keydown', (ev) => {
