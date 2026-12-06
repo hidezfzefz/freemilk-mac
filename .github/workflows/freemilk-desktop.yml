@@ -80,18 +80,7 @@ jobs:
           sudo launchctl kickstart -k system/com.apple.screensharing 2>&1 | tail -2 || true
           sleep 3
           echo "--- offered RFB security types ---"
-          python3 - <<'PYEOF' 2>&1 | tee /private/tmp/rfbtypes.txt
-import socket
-try:
-    s = socket.create_connection(("127.0.0.1", 5900), timeout=5); s.settimeout(5)
-    banner = s.recv(12)
-    s.sendall(b"RFB 003.008\n")
-    n = s.recv(1)[0]
-    types = list(s.recv(n))
-    print("banner", banner.strip(), "types", types)
-except Exception as e:
-    print("rfb probe failed", type(e).__name__, e)
-PYEOF
+          python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",5900),timeout=5); s.settimeout(5); b=s.recv(12); s.sendall(b"RFB 003.008\n"); n=s.recv(1)[0]; print("banner", b.strip(), "types", list(s.recv(n)))' 2>&1 | tee /private/tmp/rfbtypes.txt
 
           echo "--- displays ---"
           system_profiler SPDisplaysDataType 2>&1 | head -25
