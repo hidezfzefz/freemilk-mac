@@ -199,6 +199,20 @@ jobs:
             python3 scripts/bmpstats.py /private/tmp/win-ctl.bmp 2>&1 | sed "s/^/control pixels: /"
           fi
           } 2>&1 | tee /private/tmp/wins.txt
+          mkdir -p /private/tmp/shots
+          cp /private/tmp/win-*.png /private/tmp/shots/ 2>/dev/null
+          also=$(/private/tmp/winlist 2>/dev/null | awk -F'|' '$3=="0" {print $1}' | head -8)
+          for ID in $also; do screencapture -x -o -l"$ID" /private/tmp/shots/layer0-$ID.png 2>/dev/null; done
+          cp /private/tmp/mac.png /private/tmp/shots/screen.png 2>/dev/null
+          ls -l /private/tmp/shots | tail -12
+
+      - name: 5c. Publish screenshots as an artifact
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: freemilk-screens
+          path: /private/tmp/shots/
+          if-no-files-found: warn
 
       - name: 6. Network + reachability
         run: |

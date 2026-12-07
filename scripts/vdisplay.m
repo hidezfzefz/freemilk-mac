@@ -9,6 +9,8 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
+#import <dlfcn.h>
+#import <unistd.h>
 
 @interface CGVirtualDisplayDescriptor : NSObject
 - (void)setName:(NSString *)n;
