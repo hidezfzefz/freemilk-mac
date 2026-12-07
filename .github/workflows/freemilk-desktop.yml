@@ -136,6 +136,42 @@ jobs:
           echo "--- frontmost app ---"
           lsappinfo front 2>&1 | head -2 || true
 
+      - name: 5b. Window-level capture (works without a display)
+        continue-on-error: true
+        run: |
+          set +e
+          sleep 12
+          {
+          echo "--- app bundle: any web/renderer assets? ---"
+          find /Applications/FreeMilk.app -maxdepth 4 \
+            \( -name '*.html' -o -name '*.asar' -o -name '*.js' -o -name '*.swiftui' \) 2>/dev/null | head -12
+          echo "--- window server inventory ---"
+          if command -v swift >/dev/null 2>&1; then
+            swift scripts/windows.swift 2>&1
+          else
+            echo "no swift compiler"
+          fi
+          echo "--- capture every FreeMilk window directly ---"
+          swift scripts/windows.swift 2>/dev/null \
+            | awk -F'|' 'tolower($2) ~ /freemilk/ && $4 != "0x0" {print $1}' | sort -u > /private/tmp/ids.txt
+          echo "freemilk window ids: $(tr '\n' ' ' < /private/tmp/ids.txt)"
+          while read -r ID; do
+            [ -z "$ID" ] && continue
+            screencapture -x -o -l"$ID" /private/tmp/win-$ID.png 2>&1
+            sips -s format bmp /private/tmp/win-$ID.png --out /private/tmp/win-$ID.bmp >/dev/null 2>&1
+            echo "window $ID size: $(ls -l /private/tmp/win-$ID.png 2>/dev/null | awk '{print $5}') bytes"
+            python3 scripts/bmpstats.py /private/tmp/win-$ID.bmp 2>&1 | sed "s/^/window $ID pixels: /"
+          done < /private/tmp/ids.txt
+          echo "--- control: largest non-FreeMilk window on layer 0 ---"
+          CID=$(swift scripts/windows.swift 2>/dev/null | awk -F'|' '$3=="0" && tolower($2) !~ /freemilk/ && $4 != "0x0" {print $1}' | head -1)
+          echo "control id: ${CID:-none}"
+          if [ -n "$CID" ]; then
+            screencapture -x -o -l"$CID" /private/tmp/win-ctl.png 2>&1
+            sips -s format bmp /private/tmp/win-ctl.png --out /private/tmp/win-ctl.bmp >/dev/null 2>&1
+            python3 scripts/bmpstats.py /private/tmp/win-ctl.bmp 2>&1 | sed "s/^/control pixels: /"
+          fi
+          } 2>&1 | tee /private/tmp/wins.txt
+
       - name: 6. Network + reachability
         run: |
           PUB=$(curl -s --max-time 10 https://api.ipify.org || curl -s --max-time 10 https://ifconfig.me)
@@ -213,6 +249,10 @@ jobs:
             "screencapture: $(ls -l /private/tmp/mac.png 2>&1 | awk '{print $5" bytes"}')" \
             "console pixels before wake: $(cat /private/tmp/screencap.txt 2>&1 | tr '\n' ' ')" \
             "console pixels after wake: $(cat /private/tmp/screencap2.txt 2>&1 | tr '\n' ' ')" \
+            "windows seen by server: $(grep -a 'count=' /private/tmp/wins.txt 2>&1 | head -1 | tr '\n' ' ')" \
+            "freemilk window ids: $(grep -a 'freemilk window ids' /private/tmp/wins.txt 2>&1 | tr '\n' ' ')" \
+            "window pixels: $(grep -a 'pixels:' /private/tmp/wins.txt 2>&1 | tr '\n' ' ' | head -c 600)" \
+            "web assets: $(grep -a -A2 'web/renderer assets' /private/tmp/wins.txt 2>&1 | tail -2 | tr '\n' ' ')" \
             "rfb types: $(cat /private/tmp/rfbtypes.txt 2>&1 | tr '\n' ' ')" \
             "websockify: $(tail -3 /private/tmp/ws.log 2>&1 | tr '\n' ' ')" \
             "tunnel: $(grep -cE 'Registered tunnel connection' /private/tmp/cf.log 2>&1) registered")
