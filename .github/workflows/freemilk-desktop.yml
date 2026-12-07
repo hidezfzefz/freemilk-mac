@@ -113,6 +113,27 @@ jobs:
           sips -s format bmp /private/tmp/mac2.png --out /private/tmp/mac2.bmp >/dev/null 2>&1
           python3 scripts/bmpstats.py /private/tmp/mac2.bmp 2>&1 | tee /private/tmp/screencap2.txt
 
+      - name: 4b. Virtual display (headless Macs need one for app rendering)
+        continue-on-error: true
+        run: |
+          set +e
+          {
+          echo "--- before ---"
+          system_profiler SPDisplaysDataType 2>&1 | head -12
+          clang -fobjc-arc -framework Foundation -framework CoreGraphics -framework AppKit \
+                -o /private/tmp/vdisplay scripts/vdisplay.m 2>&1 | tail -5
+          ls -l /private/tmp/vdisplay 2>&1 | tail -1
+          nohup /private/tmp/vdisplay 1600 1000 > /private/tmp/vdisplay.log 2>&1 &
+          sleep 8
+          echo "--- vdisplay log ---"; cat /private/tmp/vdisplay.log
+          echo "--- after ---"
+          system_profiler SPDisplaysDataType 2>&1 | grep -iE 'resolution|display type|online|main' | head -8
+          screencapture -x /private/tmp/vd.png 2>&1
+          sips -s format bmp /private/tmp/vd.png --out /private/tmp/vd.bmp >/dev/null 2>&1
+          echo "vd size: $(ls -l /private/tmp/vd.png 2>/dev/null | awk '{print $5}') bytes"
+          python3 scripts/bmpstats.py /private/tmp/vd.bmp 2>&1 | sed 's/^/virtual display pixels: /'
+          } 2>&1 | tee /private/tmp/vd.txt
+
       - name: 5. Install FreeMilk from the official DMG
         run: |
           set -x
@@ -145,14 +166,13 @@ jobs:
           echo "--- app bundle: any web/renderer assets? ---"
           find /Applications/FreeMilk.app -maxdepth 4 \
             \( -name '*.html' -o -name '*.asar' -o -name '*.js' -o -name '*.swiftui' \) 2>/dev/null | head -12
+          echo "--- build window lister ---"
+          clang -fobjc-arc -framework Foundation -framework CoreGraphics \
+                -o /private/tmp/winlist scripts/winlist.m 2>&1 | tail -5
           echo "--- window server inventory ---"
-          if command -v swift >/dev/null 2>&1; then
-            swift scripts/windows.swift 2>&1
-          else
-            echo "no swift compiler"
-          fi
+          /private/tmp/winlist 2>&1
           echo "--- capture every FreeMilk window directly ---"
-          swift scripts/windows.swift 2>/dev/null \
+          /private/tmp/winlist 2>/dev/null \
             | awk -F'|' 'tolower($2) ~ /freemilk/ && $4 != "0x0" {print $1}' | sort -u > /private/tmp/ids.txt
           echo "freemilk window ids: $(tr '\n' ' ' < /private/tmp/ids.txt)"
           while read -r ID; do
@@ -163,7 +183,7 @@ jobs:
             python3 scripts/bmpstats.py /private/tmp/win-$ID.bmp 2>&1 | sed "s/^/window $ID pixels: /"
           done < /private/tmp/ids.txt
           echo "--- control: largest non-FreeMilk window on layer 0 ---"
-          CID=$(swift scripts/windows.swift 2>/dev/null | awk -F'|' '$3=="0" && tolower($2) !~ /freemilk/ && $4 != "0x0" {print $1}' | head -1)
+          CID=$(/private/tmp/winlist 2>/dev/null | awk -F'|' '$3=="0" && tolower($2) !~ /freemilk/ && $4 != "0x0" {print $1}' | head -1)
           echo "control id: ${CID:-none}"
           if [ -n "$CID" ]; then
             screencapture -x -o -l"$CID" /private/tmp/win-ctl.png 2>&1
@@ -252,6 +272,9 @@ jobs:
             "windows seen by server: $(grep -a 'count=' /private/tmp/wins.txt 2>&1 | head -1 | tr '\n' ' ')" \
             "freemilk window ids: $(grep -a 'freemilk window ids' /private/tmp/wins.txt 2>&1 | tr '\n' ' ')" \
             "window pixels: $(grep -a 'pixels:' /private/tmp/wins.txt 2>&1 | tr '\n' ' ' | head -c 600)" \
+            "vd: $(grep -a 'virtual display pixels\|applySettings\|vd size' /private/tmp/vd.txt 2>&1 | tr '\n' ' ')" \
+            "winlist: $(head -3 /private/tmp/wins.txt 2>&1 | tr '\n' ' ')" \
+            "wins tail: $(tail -6 /private/tmp/wins.txt 2>&1 | tr '\n' ' ' | head -c 500)" \
             "web assets: $(grep -a -A2 'web/renderer assets' /private/tmp/wins.txt 2>&1 | tail -2 | tr '\n' ' ')" \
             "rfb types: $(cat /private/tmp/rfbtypes.txt 2>&1 | tr '\n' ' ')" \
             "websockify: $(tail -3 /private/tmp/ws.log 2>&1 | tr '\n' ' ')" \
