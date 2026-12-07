@@ -120,8 +120,10 @@ jobs:
           {
           echo "--- before ---"
           system_profiler SPDisplaysDataType 2>&1 | head -12
+          echo "clang: $(clang --version 2>&1 | head -2 | tr '\n' ' ')"
+          echo "developer dir: $(xcode-select -p 2>&1)"
           clang -fobjc-arc -framework Foundation -framework CoreGraphics -framework AppKit \
-                -o /private/tmp/vdisplay scripts/vdisplay.m 2>&1 | tail -5
+                -o /private/tmp/vdisplay scripts/vdisplay.m 2>&1 | tail -8
           ls -l /private/tmp/vdisplay 2>&1 | tail -1
           nohup /private/tmp/vdisplay 1600 1000 > /private/tmp/vdisplay.log 2>&1 &
           sleep 8
@@ -168,11 +170,17 @@ jobs:
             \( -name '*.html' -o -name '*.asar' -o -name '*.js' -o -name '*.swiftui' \) 2>/dev/null | head -12
           echo "--- build window lister ---"
           clang -fobjc-arc -framework Foundation -framework CoreGraphics \
-                -o /private/tmp/winlist scripts/winlist.m 2>&1 | tail -5
-          echo "--- window server inventory ---"
-          /private/tmp/winlist 2>&1
+                -o /private/tmp/winlist scripts/winlist.m 2>&1 | tail -8
+          if [ -x /private/tmp/winlist ]; then
+            WINLIST="/private/tmp/winlist"
+          else
+            echo "clang build unavailable -> using ctypes lister"
+            WINLIST="python3 scripts/winlist.py"
+          fi
+          echo "--- window server inventory ($WINLIST) ---"
+          $WINLIST 2>&1
           echo "--- capture every FreeMilk window directly ---"
-          /private/tmp/winlist 2>/dev/null \
+          $WINLIST 2>/dev/null \
             | awk -F'|' 'tolower($2) ~ /freemilk/ && $4 != "0x0" {print $1}' | sort -u > /private/tmp/ids.txt
           echo "freemilk window ids: $(tr '\n' ' ' < /private/tmp/ids.txt)"
           while read -r ID; do
@@ -183,7 +191,7 @@ jobs:
             python3 scripts/bmpstats.py /private/tmp/win-$ID.bmp 2>&1 | sed "s/^/window $ID pixels: /"
           done < /private/tmp/ids.txt
           echo "--- control: largest non-FreeMilk window on layer 0 ---"
-          CID=$(/private/tmp/winlist 2>/dev/null | awk -F'|' '$3=="0" && tolower($2) !~ /freemilk/ && $4 != "0x0" {print $1}' | head -1)
+          CID=$($WINLIST 2>/dev/null | awk -F'|' '$3=="0" && tolower($2) !~ /freemilk/ && $4 != "0x0" {print $1}' | head -1)
           echo "control id: ${CID:-none}"
           if [ -n "$CID" ]; then
             screencapture -x -o -l"$CID" /private/tmp/win-ctl.png 2>&1
@@ -272,6 +280,7 @@ jobs:
             "windows seen by server: $(grep -a 'count=' /private/tmp/wins.txt 2>&1 | head -1 | tr '\n' ' ')" \
             "freemilk window ids: $(grep -a 'freemilk window ids' /private/tmp/wins.txt 2>&1 | tr '\n' ' ')" \
             "window pixels: $(grep -a 'pixels:' /private/tmp/wins.txt 2>&1 | tr '\n' ' ' | head -c 600)" \
+            "vd raw: $(head -c 400 /private/tmp/vd.txt 2>&1 | tr '\n' ' ')" \
             "vd: $(grep -a 'virtual display pixels\|applySettings\|vd size' /private/tmp/vd.txt 2>&1 | tr '\n' ' ')" \
             "winlist: $(head -3 /private/tmp/wins.txt 2>&1 | tr '\n' ' ')" \
             "wins tail: $(tail -6 /private/tmp/wins.txt 2>&1 | tr '\n' ' ' | head -c 500)" \
