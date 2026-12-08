@@ -223,6 +223,33 @@ jobs:
           path: /private/tmp/shots/
           if-no-files-found: warn
 
+      - name: 5d. Live screen server (bypasses ARD's black framebuffer) + tunnel
+        continue-on-error: true
+        run: |
+          set +e
+          nohup python3 scripts/livescreen.py 8081 > /private/tmp/live.log 2>&1 &
+          sleep 6
+          cat /private/tmp/live.log
+          curl -s --max-time 8 http://127.0.0.1:8081/preflight; echo
+          curl -s -o /private/tmp/livecheck.jpg -w "frame: %{http_code} %{size_download} bytes\n" --max-time 10 http://127.0.0.1:8081/frame
+          python3 scripts/pngpreview.py /private/tmp/livecheck.jpg --ascii --cols 60 2>&1 | head -6 || true
+          # cloudflared may not be fetched yet at this point in the job
+          if [ ! -x /private/tmp/cf/cloudflared ]; then
+            mkdir -p /private/tmp/cf
+            curl -fL --retry 3 -o /private/tmp/cf.tgz \
+              https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz
+            tar xzf /private/tmp/cf.tgz -C /private/tmp/cf
+            chmod +x /private/tmp/cf/cloudflared
+          fi
+          # publish it over the same kind of 443 tunnel the VNC path uses
+          nohup /private/tmp/cf/cloudflared tunnel --url http://127.0.0.1:8081 \
+            --protocol http2 --no-autoupdate > /private/tmp/cf2.log 2>&1 &
+          sleep 18
+          LIVE=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /private/tmp/cf2.log | tail -1)
+          echo "LIVE_URL=${LIVE:-none}"
+          echo "LIVE_URL=${LIVE:-none}" >> "$GITHUB_ENV"
+          curl -s -o /dev/null -w "public live -> %{http_code}\n" --max-time 20 "${LIVE}/" || true
+
       - name: 6. Network + reachability
         run: |
           PUB=$(curl -s --max-time 10 https://api.ipify.org || curl -s --max-time 10 https://ifconfig.me)
@@ -303,6 +330,8 @@ jobs:
             "windows seen by server: $(grep -a 'count=' /private/tmp/wins.txt 2>&1 | head -1 | tr '\n' ' ')" \
             "freemilk window ids: $(grep -a 'freemilk window ids' /private/tmp/wins.txt 2>&1 | tr '\n' ' ')" \
             "window pixels: $(grep -a 'pixels:' /private/tmp/wins.txt 2>&1 | tr '\n' ' ' | head -c 600)" \
+            "live screen: ${LIVE_URL:-failed}" \
+            "postEventAccess: $(curl -s --max-time 6 http://127.0.0.1:8081/preflight 2>&1)" \
             "vd app screen: $(python3 scripts/pngpreview.py /private/tmp/vd-app.png 2>&1 | head -1)" \
             "vd raw: $(head -c 400 /private/tmp/vd.txt 2>&1 | tr '\n' ' ')" \
             "vd: $(grep -a 'virtual display pixels\|applySettings\|vd size' /private/tmp/vd.txt 2>&1 | tr '\n' ' ')" \
