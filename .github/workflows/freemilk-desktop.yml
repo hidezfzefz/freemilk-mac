@@ -244,8 +244,13 @@ jobs:
           # publish it over the same kind of 443 tunnel the VNC path uses
           nohup /private/tmp/cf/cloudflared tunnel --url http://127.0.0.1:8081 \
             --protocol http2 --no-autoupdate > /private/tmp/cf2.log 2>&1 &
-          sleep 18
-          LIVE=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /private/tmp/cf2.log | tail -1)
+          LIVE=""
+          for i in $(seq 1 20); do
+            LIVE=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /private/tmp/cf2.log | tail -1)
+            [ -n "$LIVE" ] && break
+            sleep 4
+          done
+          echo "--- cf2 log ---"; tail -6 /private/tmp/cf2.log
           echo "LIVE_URL=${LIVE:-none}"
           echo "LIVE_URL=${LIVE:-none}" >> "$GITHUB_ENV"
           curl -s -o /dev/null -w "public live -> %{http_code}\n" --max-time 20 "${LIVE}/" || true
@@ -331,6 +336,8 @@ jobs:
             "freemilk window ids: $(grep -a 'freemilk window ids' /private/tmp/wins.txt 2>&1 | tr '\n' ' ')" \
             "window pixels: $(grep -a 'pixels:' /private/tmp/wins.txt 2>&1 | tr '\n' ' ' | head -c 600)" \
             "live screen: ${LIVE_URL:-failed}" \
+            "live frame: $(curl -s -o /dev/null -w '%{http_code} %{size_download}b' --max-time 8 http://127.0.0.1:8081/frame 2>&1)" \
+            "cf2: $(tail -2 /private/tmp/cf2.log 2>&1 | tr '\n' ' ' | head -c 200)" \
             "postEventAccess: $(curl -s --max-time 6 http://127.0.0.1:8081/preflight 2>&1)" \
             "vd app screen: $(python3 scripts/pngpreview.py /private/tmp/vd-app.png 2>&1 | head -1)" \
             "vd raw: $(head -c 400 /private/tmp/vd.txt 2>&1 | tr '\n' ' ')" \
