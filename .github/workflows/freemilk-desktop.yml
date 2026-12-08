@@ -199,11 +199,20 @@ jobs:
             python3 scripts/bmpstats.py /private/tmp/win-ctl.bmp 2>&1 | sed "s/^/control pixels: /"
           fi
           } 2>&1 | tee /private/tmp/wins.txt
+          echo "--- activate FreeMilk on the virtual display and capture it ---"
+          open -a /Applications/FreeMilk.app 2>&1 || true
+          sleep 8
+          screencapture -x /private/tmp/vd-app.png 2>&1
+          python3 scripts/pngpreview.py /private/tmp/vd-app.png 2>&1 | sed 's/^/vd app screen: /'
+          python3 scripts/pngpreview.py /private/tmp/vd-app.png --ascii --cols 76 2>&1
+          screencapture -x -o -l"$(/private/tmp/winlist 2>/dev/null | awk -F'|' 'tolower($2) ~ /freemilk/ {print $1}' | head -1)" /private/tmp/vd-appwin.png 2>/dev/null
           mkdir -p /private/tmp/shots
           cp /private/tmp/win-*.png /private/tmp/shots/ 2>/dev/null
           also=$(/private/tmp/winlist 2>/dev/null | awk -F'|' '$3=="0" {print $1}' | head -8)
           for ID in $also; do screencapture -x -o -l"$ID" /private/tmp/shots/layer0-$ID.png 2>/dev/null; done
           cp /private/tmp/mac.png /private/tmp/shots/screen.png 2>/dev/null
+          cp /private/tmp/vd-app.png /private/tmp/shots/desktop-with-freemilk.png 2>/dev/null
+          cp /private/tmp/vd-appwin.png /private/tmp/shots/freemilk-window.png 2>/dev/null
           ls -l /private/tmp/shots | tail -12
 
       - name: 5c. Publish screenshots as an artifact
@@ -294,6 +303,7 @@ jobs:
             "windows seen by server: $(grep -a 'count=' /private/tmp/wins.txt 2>&1 | head -1 | tr '\n' ' ')" \
             "freemilk window ids: $(grep -a 'freemilk window ids' /private/tmp/wins.txt 2>&1 | tr '\n' ' ')" \
             "window pixels: $(grep -a 'pixels:' /private/tmp/wins.txt 2>&1 | tr '\n' ' ' | head -c 600)" \
+            "vd app screen: $(python3 scripts/pngpreview.py /private/tmp/vd-app.png 2>&1 | head -1)" \
             "vd raw: $(head -c 400 /private/tmp/vd.txt 2>&1 | tr '\n' ' ')" \
             "vd: $(grep -a 'virtual display pixels\|applySettings\|vd size' /private/tmp/vd.txt 2>&1 | tr '\n' ' ')" \
             "winlist: $(head -3 /private/tmp/wins.txt 2>&1 | tr '\n' ' ')" \
